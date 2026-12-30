@@ -1,0 +1,341 @@
+name: Gerar APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Criar o projeto do jogo
+        run: |
+          mkdir -p app/src/main/java/com/jogo/orbita app/src/main/res/drawable
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "OrbitaNeon"
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.jogo.orbita'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.jogo.orbita'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Órbita Neon" android:icon="@drawable/icone"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:screenOrientation="portrait">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/res/drawable/icone.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#1B1145" android:pathData="M0,0h108v108h-108z"/>
+              <path android:strokeColor="#00E5FF" android:strokeWidth="9"
+                  android:pathData="M54,22a32,32 0 1,1 -0.1,0z"/>
+              <path android:fillColor="#FF3D9A" android:pathData="M76,20a12,12 0 1,1 -0.1,0z"/>
+          </vector>
+          EOF
+
+          cat > app/src/main/java/com/jogo/orbita/MainActivity.java <<'EOF'
+          package com.jogo.orbita;
+
+          import android.app.Activity;
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.graphics.*;
+          import android.media.AudioManager;
+          import android.media.ToneGenerator;
+          import android.os.Bundle;
+          import android.view.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  setContentView(new Jogo(this));
+              }
+
+              static class Jogo extends View {
+                  static final int MENU = 0, JOGANDO = 1, VENCEU = 2, FIM = 3;
+                  final int[] CORES = {0xFF00E5FF, 0xFFFF3D9A, 0xFFFFD600, 0xFF76FF03, 0xFFFF6D00, 0xFFB388FF};
+                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final RectF anel = new RectF();
+                  final Random rnd = new Random();
+                  final ArrayList<float[]> faiscas = new ArrayList<>();
+                  final SharedPreferences dados;
+                  ToneGenerator som;
+
+                  int estado = MENU, fase = 1, pontos, vidas, acertos, meta, combo;
+                  int recorde, ultima, maiorFase;
+                  boolean novoRecorde;
+                  float bola, alvo, falta, largura, vel, flash, tremor, tempoMsg, espera;
+                  int dir = 1, corFlash;
+                  String msg = "";
+                  long antes = System.nanoTime();
+
+                  Jogo(Context c) {
+                      super(c);
+                      dados = c.getSharedPreferences("orbita", Context.MODE_PRIVATE);
+                      recorde = dados.getInt("recorde", 0);
+                      ultima = dados.getInt("ultima", 0);
+                      maiorFase = dados.getInt("fase", 1);
+                      try { som = new ToneGenerator(AudioManager.STREAM_MUSIC, 60); }
+                      catch (RuntimeException e) { som = null; }
+                      p.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+                      p.setTextAlign(Paint.Align.CENTER);
+                  }
+
+                  void novaPartida() {
+                      pontos = 0; vidas = 3; fase = 1; novoRecorde = false;
+                      novaFase();
+                  }
+
+                  void novaFase() {
+                      acertos = 0; combo = 0;
+                      meta = Math.min(5 + fase, 20);
+                      vel = Math.min(125 + fase * 14, 330);
+                      largura = Math.max(21 - fase, 9);
+                      dir = 1; bola = 270;
+                      msg = "FASE " + fase; tempoMsg = 1.2f;
+                      novoAlvo();
+                      estado = JOGANDO;
+                  }
+
+                  void novoAlvo() {
+                      falta = 100 + rnd.nextInt(150);
+                      alvo = bola + dir * falta;
+                  }
+
+                  void toque() {
+                      if (Math.abs(falta) > largura + 5) { errar(); return; }
+                      boolean perfeito = Math.abs(falta) <= largura * 0.35f;
+                      combo = perfeito ? combo + 1 : 0;
+                      int ganho = perfeito ? 20 + 10 * Math.min(combo, 8) : 10;
+                      pontos += ganho;
+                      acertos++;
+                      msg = perfeito ? "PERFEITO x" + combo + "  +" + ganho : "+" + ganho;
+                      tempoMsg = 0.8f;
+                      int cor = CORES[acertos % CORES.length];
+                      explodir(alvo, cor, perfeito ? 45 : 18);
+                      flash = perfeito ? 0.4f : 0.15f; corFlash = cor;
+                      performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                      tocar(perfeito ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_PROP_BEEP);
+                      if (acertos >= meta) {
+                          pontos += fase * 50;
+                          estado = VENCEU; espera = 0.7f;
+                          maiorFase = Math.max(maiorFase, fase + 1);
+                          salvar();
+                          for (int i = 0; i < 6; i++) explodir(i * 60, CORES[i], 25);
+                          tocar(ToneGenerator.TONE_PROP_ACK);
+                      } else {
+                          dir = -dir;
+                          vel = Math.min(vel + 4, 380);
+                          novoAlvo();
+                      }
+                  }
+
+                  void errar() {
+                      vidas--; combo = 0;
+                      tremor = 0.35f; flash = 0.45f; corFlash = 0xFFFF1744;
+                      performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                      tocar(ToneGenerator.TONE_PROP_NACK);
+                      if (vidas <= 0) {
+                          estado = FIM; espera = 0.8f;
+                          ultima = pontos;
+                          salvar();
+                      } else {
+                          msg = "ERROU!"; tempoMsg = 0.8f;
+                          novoAlvo();
+                      }
+                  }
+
+                  void salvar() {
+                      if (pontos > recorde) { recorde = pontos; novoRecorde = true; }
+                      dados.edit().putInt("recorde", recorde).putInt("ultima", ultima)
+                          .putInt("fase", maiorFase).apply();
+                  }
+
+                  void tocar(int tom) { if (som != null) som.startTone(tom, 120); }
+
+                  void explodir(float ang, int cor, int n) {
+                      float raio = getWidth() * 0.36f;
+                      float x = getWidth() / 2f + raio * (float) Math.cos(Math.toRadians(ang));
+                      float y = getHeight() * 0.52f + raio * (float) Math.sin(Math.toRadians(ang));
+                      for (int i = 0; i < n; i++) {
+                          double a = rnd.nextDouble() * Math.PI * 2;
+                          float v = getWidth() * (0.1f + rnd.nextFloat() * 0.7f);
+                          faiscas.add(new float[]{x, y, (float) Math.cos(a) * v, (float) Math.sin(a) * v, 1, cor});
+                      }
+                  }
+
+                  @Override public boolean onTouchEvent(MotionEvent e) {
+                      if (e.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+                      if (estado == JOGANDO) toque();
+                      else if (espera <= 0) {
+                          if (estado == VENCEU) {
+                              fase++;
+                              vidas = Math.min(vidas + 1, 3);
+                              novoRecorde = false;
+                              novaFase();
+                          } else novaPartida();
+                      }
+                      return true;
+                  }
+
+                  // Ao sair do app no meio do jogo, a pontuação fica guardada
+                  @Override public void onWindowFocusChanged(boolean foco) {
+                      super.onWindowFocusChanged(foco);
+                      if (!foco && estado == JOGANDO) { ultima = pontos; salvar(); }
+                      antes = System.nanoTime();
+                  }
+
+                  void texto(Canvas c, String s, float y, float tam, int cor) {
+                      p.setStyle(Paint.Style.FILL);
+                      p.setTextSize(getWidth() * tam);
+                      p.setColor(cor);
+                      c.drawText(s, getWidth() / 2f, getHeight() * y, p);
+                  }
+
+                  @Override protected void onDraw(Canvas c) {
+                      long agora = System.nanoTime();
+                      float dt = Math.min((agora - antes) / 1e9f, 0.05f);
+                      antes = agora;
+                      espera -= dt; tempoMsg -= dt;
+                      flash = Math.max(0, flash - dt * 1.5f);
+                      tremor = Math.max(0, tremor - dt);
+
+                      if (estado == JOGANDO) {
+                          bola = (bola + dir * vel * dt) % 360;
+                          falta -= vel * dt;
+                          if (falta < -(largura + 5)) errar();
+                      } else if (estado == MENU) bola = (bola + 90 * dt) % 360;
+
+                      int w = getWidth(), h = getHeight();
+                      float cx = w / 2f, cy = h * 0.52f, raio = w * 0.36f;
+                      c.drawColor(0xFF140C33);
+                      c.save();
+                      if (tremor > 0) c.translate((rnd.nextFloat() - 0.5f) * w * 0.07f * tremor * 3, 0);
+
+                      anel.set(cx - raio, cy - raio, cx + raio, cy + raio);
+                      p.setStyle(Paint.Style.STROKE);
+                      p.setStrokeWidth(w * 0.09f);
+                      p.setColor(0xFF33266B);
+                      c.drawOval(anel, p);
+
+                      int cor = CORES[(fase - 1 + acertos) % CORES.length];
+                      if (estado == JOGANDO) {
+                          p.setColor(cor);
+                          c.drawArc(anel, alvo - largura, largura * 2, false, p);
+                          p.setColor(Color.WHITE);
+                          c.drawArc(anel, alvo - largura * 0.35f, largura * 0.7f, false, p);
+                      }
+
+                      p.setStyle(Paint.Style.FILL);
+                      for (int i = 5; i >= 0; i--) {
+                          double a = Math.toRadians(bola - dir * i * 5);
+                          p.setColor(i == 0 ? Color.WHITE : cor);
+                          p.setAlpha(255 - i * 40);
+                          c.drawCircle(cx + raio * (float) Math.cos(a), cy + raio * (float) Math.sin(a),
+                              w * (0.04f - i * 0.004f), p);
+                      }
+                      p.setAlpha(255);
+
+                      for (Iterator<float[]> it = faiscas.iterator(); it.hasNext(); ) {
+                          float[] f = it.next();
+                          f[0] += f[2] * dt; f[1] += f[3] * dt; f[3] += w * dt; f[4] -= dt * 1.2f;
+                          if (f[4] <= 0) { it.remove(); continue; }
+                          p.setColor((int) f[5]);
+                          p.setAlpha((int) (255 * f[4]));
+                          c.drawCircle(f[0], f[1], w * 0.014f * f[4], p);
+                      }
+                      p.setAlpha(255);
+
+                      if (estado == MENU) {
+                          texto(c, "ÓRBITA NEON", 0.16f, 0.11f, CORES[0]);
+                          texto(c, "Toque quando a bola", 0.22f, 0.05f, Color.WHITE);
+                          texto(c, "passar pela cor", 0.255f, 0.05f, Color.WHITE);
+                          texto(c, "JOGAR", 0.535f, 0.11f, CORES[2]);
+                          texto(c, "Recorde: " + recorde, 0.83f, 0.065f, CORES[1]);
+                          texto(c, "Última: " + ultima + "   Maior fase: " + maiorFase, 0.88f, 0.042f, Color.LTGRAY);
+                      } else if (estado == JOGANDO) {
+                          texto(c, "" + pontos, 0.13f, 0.16f, Color.WHITE);
+                          texto(c, "Fase " + fase + "   Recorde " + recorde, 0.175f, 0.042f, Color.LTGRAY);
+                          texto(c, "♥♥♥".substring(0, vidas), 0.23f, 0.08f, CORES[1]);
+                          texto(c, "" + (meta - acertos), 0.545f, 0.18f, cor);
+                          if (tempoMsg > 0) texto(c, msg, 0.82f, 0.07f, CORES[2]);
+                      } else if (estado == VENCEU) {
+                          texto(c, "FASE " + fase + " COMPLETA!", 0.17f, 0.08f, CORES[3]);
+                          texto(c, "★★★".substring(0, vidas), 0.25f, 0.13f, CORES[2]);
+                          texto(c, "" + pontos, 0.545f, 0.13f, Color.WHITE);
+                          texto(c, "Bônus +" + fase * 50, 0.82f, 0.06f, CORES[0]);
+                          if (espera <= 0) texto(c, "Toque para a próxima fase", 0.9f, 0.05f, Color.WHITE);
+                      } else {
+                          texto(c, "FIM DE JOGO", 0.17f, 0.1f, CORES[1]);
+                          if (novoRecorde) texto(c, "NOVO RECORDE!", 0.25f, 0.075f, CORES[2]);
+                          texto(c, "" + pontos, 0.545f, 0.15f, Color.WHITE);
+                          texto(c, "Recorde: " + recorde, 0.82f, 0.06f, CORES[0]);
+                          if (espera <= 0) texto(c, "Toque para jogar de novo", 0.9f, 0.05f, Color.WHITE);
+                      }
+                      c.restore();
+
+                      if (flash > 0) {
+                          p.setStyle(Paint.Style.FILL);
+                          p.setColor(corFlash);
+                          p.setAlpha((int) (flash * 200));
+                          c.drawRect(0, 0, w, h, p);
+                          p.setAlpha(255);
+                      }
+                      postInvalidateOnAnimation();
+                  }
+
+                  @Override protected void onDetachedFromWindow() {
+                      super.onDetachedFromWindow();
+                      if (som != null) { som.release(); som = null; }
+                  }
+              }
+          }
+          EOF
+
+      - name: Compilar
+        run: gradle assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OrbitaNeon-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
