@@ -104,7 +104,7 @@ jobs:
                   int estado = MENU, fase = 1, pontos, vidas, acertos, meta, combo;
                   int recorde, ultima, maiorFase;
                   boolean novoRecorde;
-                  float bola, alvo, falta, largura, vel, flash, tremor, tempoMsg, espera;
+                  float bola, alvo, falta, largura, vel, flash, tremor, tempoMsg, espera, carencia;
                   int dir = 1, corFlash;
                   String msg = "";
                   long antes = System.nanoTime();
@@ -143,7 +143,7 @@ jobs:
                   }
 
                   void toque() {
-                      if (Math.abs(falta) > largura + 5) { errar(); return; }
+                      if (Math.abs(falta) > largura + 5) { if (carencia <= 0) errar(); return; }
                       boolean perfeito = Math.abs(falta) <= largura * 0.35f;
                       combo = perfeito ? combo + 1 : 0;
                       int ganho = perfeito ? 20 + 10 * Math.min(combo, 8) : 10;
@@ -171,7 +171,7 @@ jobs:
                   }
 
                   void errar() {
-                      vidas--; combo = 0;
+                      vidas--; combo = 0; carencia = 0.35f;
                       tremor = 0.35f; flash = 0.45f; corFlash = 0xFFFF1744;
                       performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
                       tocar(ToneGenerator.TONE_PROP_NACK);
@@ -236,7 +236,7 @@ jobs:
                       long agora = System.nanoTime();
                       float dt = Math.min((agora - antes) / 1e9f, 0.05f);
                       antes = agora;
-                      espera -= dt; tempoMsg -= dt;
+                      espera -= dt; tempoMsg -= dt; carencia -= dt;
                       flash = Math.max(0, flash - dt * 1.5f);
                       tremor = Math.max(0, tremor - dt);
 
